@@ -1,0 +1,6 @@
+.env
+*.key
+*.pem
+certs/
+server/dashboard/runtime/
+server/dashboard/backups/
