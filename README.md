@@ -1,108 +1,77 @@
 # 콜드체인 서버 · 배송 대시보드 (서버팀)
 
-산업의료원 콜드체인 프로젝트의 서버 파트입니다. 로거(CC400)가 기록한 온도를 게이트웨이가 MQTT로 보내면, 서버가 검증해 DB에 저장하고 웹 대시보드에서 송장별로 보여 줍니다.
+산업의료원 콜드체인 프로젝트의 서버 코드입니다. 허브가 보낸 측정 배치를 PostgreSQL에 저장하고, 담당자는 웹에서 송장 생성부터 로거 배정, 입고 확인, 온도 이력 조회와 출하증명서 발행까지 처리합니다.
 
-```
-로거 ──BLE──▶ 게이트웨이 ──MQTT(TLS 8883)──▶ Mosquitto ─▶ ingest ─▶ RDS(PostgreSQL) ◀─▶ 대시보드 ◀─▶ 담당자
-                    ◀──────── ACK · 송장 배정 명령 ────────┘
-```
-
-| 구성 요소 | 기술 | 실행 위치 |
-| --- | --- | --- |
-| MQTT 브로커 | Mosquitto (Docker) | AWS EC2 |
-| ingest (수신·검증·저장·ACK) | Python 3.12, paho-mqtt, psycopg2 | AWS EC2 (Docker) |
-| DB | PostgreSQL | AWS RDS |
-| 대시보드 | FastAPI, uvicorn, HTML/JS | 운영 PC (기본 `127.0.0.1:8000`) |
-| 백업 | `db_backup.py` + pg_dump | 운영 PC (Windows 작업 스케줄러, 10분) |
-
-## 문서
-
-| 문서 | 대상 | 내용 |
-| --- | --- | --- |
-| [개발자 매뉴얼](docs/03_서버팀_개발자_매뉴얼.pdf) | 이어받는 개발자 | 구성도, 폴더·파일 구조, MQTT 메시지 형식, DB 테이블, 상태값, 설치 방법, 남은 과제 |
-| [사용자 매뉴얼](docs/02_서버팀_사용자_매뉴얼.pdf) | 출고·입고·운영 담당자 | 화면 구성, 송장 생성·출하, 입고·온도 확인, 출하증명서, 로거 재사용, 문제 해결 |
-| [제품 카탈로그](docs/01_서버팀_제품_카탈로그.pdf) | 전체 | 서비스 기능과 운영 사양 요약 |
-
-## 폴더 구조
-
-```
-.
-├─ README.md
-├─ broker/              # docker-compose.yml, mosquitto.conf
-├─ server/
-│  ├─ ingest/           # MQTT 수신·검증·DB 저장 (Dockerfile 포함)
-│  ├─ dashboard/        # FastAPI 서버, 화면, 출하증명서, 백업 스크립트
-│  └─ schema/           # 테이블 생성 SQL (이름 순서대로 실행)
-├─ examples/            # 장비·계정 없이 실행하는 예제
-├─ 연동_예시/            # 서버↔게이트웨이 메시지 규약과 JSON 예시
-├─ docs/                # 매뉴얼·카탈로그 PDF
-└─ .env.example         # 환경 변수 목록 (값은 비워 둠)
+```text
+로거 ──BLE──▶ 허브 ──MQTT / mTLS 8883──▶ Mosquitto ──▶ ingest ──▶ RDS PostgreSQL
+                ◀── 저장 ACK · 배정 명령 ───┘           ▲              ▲
+                                                      └── 명령 테이블 ┘
+담당자 ──HTTPS 443──▶ Caddy ──▶ FastAPI 대시보드 ────────────────────────┘
+백업 PC ──pg_dump──▶ RDS      PC에 보관 · 로컬 시험 복원 ──SSH로 결과 요약──▶ EC2
 ```
 
-## 빠른 시작: 예제로 확인하기
+| 구성 요소 | 실행 위치와 역할 |
+| --- | --- |
+| 브로커 | EC2의 Mosquitto 컨테이너. 인증서와 ACL로 허브와 ingest의 발행·구독 범위 제한 |
+| ingest | EC2의 Python 컨테이너. 수신 검증, 저장, ACK, 배정 재전송, 출하·입고 보고 처리 |
+| 운영 DB | AWS RDS PostgreSQL. 백업에서 확인한 엔진 버전은 18.3 |
+| 대시보드 | EC2의 Caddy와 FastAPI. 담당자는 안내받은 HTTPS 주소의 `/dashboard/`에 로그인 |
+| 배정 해제 | 대시보드와 Unix 소켓으로 통신하는 별도 작업 프로세스. 해제 직전에 조건을 재검사 |
+| 별도 DB 백업 | Windows 작업 스케줄러에서 10분마다 실행. 백업 파일은 PC에, 요약은 EC2에 보관 |
 
-Python 3만 있으면 됩니다. 서버의 배치 해석 코드를 150건 CSV와 비교합니다.
+## 처음 확인할 때
+
+장비·인증서·계정 없이 아래 예제를 실행할 수 있습니다. 수업용 데이터 150건을 73건, 73건, 4건으로 나눠 디코딩한 뒤 원본 CSV와 비교합니다.
 
 ```bash
-cd examples
-python demo.py        # Windows에서 python이 안 되면: py demo.py
+python examples/demo.py
 ```
 
-정상이면 아래 두 줄이 출력됩니다.
-
-```
+```text
 PASS | batches 73 + 73 + 4 | 150 records match
 PASS | repeated batch hashes match | unsynced accepted | bad range rejected
 ```
 
-## 설치 순서 요약
+이 예제는 오프라인 디코딩과 해시를 확인합니다. 실제 DB 저장은 `server/ingest/ingest.py`의 `store()`가 수행합니다.
 
-자세한 명령은 개발자 매뉴얼 8장을 따르세요.
+## 폴더 구조
 
-1. **RDS 만들기**: PostgreSQL 프리 티어, 퍼블릭 액세스 끔, 5432 포트는 EC2 보안 그룹에서만 허용
-2. **테이블 만들기**: DB 역할(`cc400_aws_ingest`, `cc400_aws_dashboard`)을 먼저 만들고 `server/schema/`의 SQL을 이름 순서대로 실행
-3. **EC2 준비**: Ubuntu, 보안 그룹 22(내 IP)·8883(게이트웨이), Docker 설치, TLS 인증서(CA·서버·클라이언트) 준비
-4. **브로커·ingest 실행**: `.env.example`을 `.env`로 복사해 값 채우기 → `cd broker && docker compose up -d --build`
-5. **대시보드 실행**: `cd server/dashboard && pip install -r requirements.txt` → DB 접속 정보 저장 → `uvicorn app:app --host 127.0.0.1 --port 8000` → `http://127.0.0.1:8000/dashboard/`
-
-## 주요 환경 변수 (ingest)
-
-| 이름 | 기본값 | 설명 |
-| --- | --- | --- |
-| `DB_DSN` | (필수) | RDS 접속 문자열 |
-| `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `8883` | 브로커 주소와 포트 |
-| `CERT_DIR` | `/certs` | `ca.crt`, `ingest.crt`, `ingest.key` 위치 |
-| `COMMANDS_ENABLED` | `false` | 송장 배정 명령 기능 켜기 |
-| `AUTO_ARRIVAL_ENABLED` | `false` | 게이트웨이 입고 보고로 송장 상태 변경 |
-
-전체 목록은 개발자 매뉴얼 4장에 있습니다.
-
-## 보안 주의
-
-다음 파일은 **절대 커밋하지 마세요.** `.gitignore`에 들어 있어야 합니다.
-
-```gitignore
-.env
-*.key
-*.pem
-certs/
-server/dashboard/runtime/
-server/dashboard/backups/
+```text
+broker/
+  docker-compose.yml              # EC2의 compose.yaml에 해당하는 브로커 단독 구성
+  config/mosquitto.conf           # TLS 리스너, 인증·영속 저장
+  config/acl                      # 인증서 사용자별 MQTT 권한
+server/
+  ingest/                         # 수신·저장·ACK, Dockerfile, compose.aws.yml
+  dashboard/                      # FastAPI, 웹 화면, 증명서, 배정 해제, PC 백업
+    run_tools/                    # 운영·상태 전송·프로필 등록 도구
+  schema/
+    01_base_tables.sql            # device, shipment, sensor_data 및 시퀀스·제약
+    02_service_tables.sql         # 운영 테이블 10개와 인덱스·외래키
+    03_permissions.sql            # ingest, 대시보드, 백업 읽기 역할에 부여할 권한
+    history/                      # 기존 증분 변경 이력. 신규 설치에서 실행하지 않음
+examples/                         # 오프라인 검증 코드와 수업용 CSV
+연동_예시/                        # 메시지 규약과 배정·응답 JSON
+docs/                             # 설치, 운영 및 백업 확인
 ```
 
-## 남은 과제
+## 설치와 운영
 
-이어받을 사람이 추가하거나 고치면 좋은 부분입니다. 자세한 내용은 개발자 매뉴얼 9장을 보세요.
+- [개발자용 배포·백업 안내](docs/운영_가이드.md)
+- [허브 메시지와 ACK 규약](연동_예시/연동규약.txt)
+- [사용자·개발자 매뉴얼 보완 자료](docs/서버팀_매뉴얼_보완.pdf)
 
-- [ ] 실제 운영 중인 `docker-compose.yml`, `mosquitto.conf`, `.env.example` 정리
-- [ ] 대시보드 로그인 또는 접근 제한
-- [ ] 관리자용·열람용 화면 분리
-- [ ] 백업을 운영 PC 예약 작업에서 RDS 자동 백업으로 전환
-- [ ] 묶음 안 순번을 1번부터 표시
-- [ ] DB 접속 정보 저장 방식을 Windows 전용에서 환경 변수 등으로 바꿔 EC2에서도 대시보드 실행
-- [ ] 송장 종료(COMPLETED)·취소(CANCELLED) 처리 화면
+기본 테이블과 추가 테이블 SQL은 **신규 빈 DB 전용**입니다. 기존 운영 DB에 재실행하지 마세요. 서버의 세 컨테이너 구성은 각각 별도로 시작합니다. `broker/`에서 Compose를 실행하면 브로커만 기동합니다.
 
-## 관련 저장소
+## 데이터 처리 기준
 
-- 로거 펌웨어: [SPAL2025/CC300_Logger](https://github.com/SPAL2025/CC300_Logger)
-- 게이트웨이(허브): [게이트웨이팀 저장소 주소]
+- 로거 ID는 MQTT의 `node_id`입니다. 서버는 허브 ID와 로거 ID로 상태를 구분합니다.
+- 같은 `(hub_id, batch_id)`가 다시 오면 기록과 시간 정보의 해시를 비교합니다. 일치하면 수신 횟수를 반영하고 ACK를 다시 보냅니다. 내용이 바뀌면 충돌로 처리합니다.
+- 원본은 `ingest_batch`와 `ingest_record`에 보존합니다. 시각을 신뢰할 수 없으면 임의의 측정 시각을 만들지 않습니다. 배송에 반영할 때 `sensor_data`의 장치·배송·순번 조합으로 중복을 방지합니다.
+- `returning`은 입고가 시작됐다는 보고입니다. 실제 기록의 완결성은 별도로 확인합니다. 배정 해제와 배송·온도 기록 삭제는 서로 다른 작업입니다.
+
+## 공개 범위
+
+운영 환경 파일, 비밀번호, 인증서, 키, 실DB 덤프, 작업 로그, 계정별 접속 정보는 제외했습니다. 공개본에는 다른 환경에서 다시 설정할 수 있도록 호스트·경로·프로필을 조정한 부분이 있습니다. 실서버 접근 정보는 운영 책임자에게 별도로 받으세요.
+
+로거 펌웨어는 [SPAL2025/CC300_Logger](https://github.com/SPAL2025/CC300_Logger)를 참고하세요.

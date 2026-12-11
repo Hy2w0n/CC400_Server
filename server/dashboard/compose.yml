@@ -1,0 +1,89 @@
+name: coldchain-dashboard
+services:
+  dashboard:
+    build: .
+    image: coldchain-dashboard:20261124
+    container_name: coldchain-dashboard
+    restart: unless-stopped
+    environment:
+      COLDCHAIN_DB_PROFILE_FILE: /run/secrets/db.json
+      COLDCHAIN_BACKUP_STATUS_DIR: /backup-status
+      COLDCHAIN_LOGGER_RELEASE_SOCKET: /logger-release/service.sock
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./backup-status:/backup-status:ro
+      - ./logger-release-runtime:/logger-release:ro
+      - ./secrets/db.json:/run/secrets/db.json:ro
+      - ./secrets/rds-ca.pem:/run/secrets/rds-ca.pem:ro
+    ports:
+      - "127.0.0.1:18000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/',timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+  logger-release:
+    image: coldchain-dashboard:20261124
+    pull_policy: never
+    command: ["python", "/app/logger_release_worker.py"]
+    restart: unless-stopped
+    env_file:
+      - ${INGEST_DIR:-../ingest}/runtime.env
+    environment:
+      COLDCHAIN_DB_PROFILE_FILE: /run/secrets/db.json
+      COLDCHAIN_LOGGER_RELEASE_SOCKET: /logger-release/service.sock
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./logger-release-runtime:/logger-release
+      - ./secrets/db.json:/run/secrets/db.json:ro
+      - ./secrets/rds-ca.pem:/run/secrets/rds-ca.pem:ro
+      - ${INGEST_DIR:-../ingest}/certs/rds-ca.pem:/certs/rds-ca.pem:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,socket; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(os.environ['COLDCHAIN_LOGGER_RELEASE_SOCKET']); s.sendall(b'{}\\n'); s.recv(1024); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+  web:
+    image: caddy:2-alpine
+    container_name: coldchain-dashboard-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      dashboard:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+volumes:
+  caddy_data:
+  caddy_config:

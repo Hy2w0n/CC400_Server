@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <script id="file-entry-redirect">
+        // Writes require the FastAPI page origin. Keep local file entry usable.
+        if (window.location.protocol === "file:") {
+            window.location.replace("http://127.0.0.1:8000/dashboard/" + (window.location.hash || "#shipments"));
+        }
+    </script>
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>콜드체인 배송 대시보드</title>
+
+    <link
+        rel="stylesheet"
+        href="style.css?v=20261129-logger-release-1"
+    >
+
+    <script
+        src="https://cdn.jsdelivr.net/npm/chart.js">
+    </script>
+</head>
+
+
+<body>
+
+<main class="container" id="main-content">
+
+    <h1>콜드체인 배송 대시보드</h1>
+
+<!-- ====================================== -->
+    <!-- 상단 상태 카드 -->
+    <!-- ====================================== -->
+
+    <nav class="viewer-nav" aria-label="주요 메뉴">
+        <a href="#shipments">배송 관리</a>
+        <a href="#loggers">로거 목록</a>
+        <a href="#overview">온도 현황</a>
+        <a href="#sensor-records">측정 기록</a>
+        <a href="#ingest-status">허브 수신</a>
+        <a href="#devices">장치 정보</a>
+        <a href="#backup-status">백업·복원</a>
+    </nav>
+
+    <section class="status-box" id="server-summary" aria-labelledby="server-summary-title">
+        <h2 id="server-summary-title">서버 저장 현황</h2>
+        <div class="card-container"><div class="card"><h3>등록 장치</h3><p id="ops-devices">—</p></div>
+        <div class="card"><h3>등록 배송</h3><p id="ops-shipments">—</p></div>
+        <div class="card"><h3>저장된 측정 기록</h3><p id="ops-records">—</p></div>
+        <div class="card"><h3>마지막 DB 수신 시각</h3><p id="ops-last">—</p></div></div>
+        <p id="ops-message" role="status" aria-live="polite" class="query-message">저장 현황 확인 중</p>
+        <p id="ops-attention" class="range-text"></p>
+        <p class="range-text">전체 배송 기준이며 15초마다 갱신합니다.</p>
+    </section>
+    <section class="status-box" id="loggers" aria-labelledby="loggers-title">
+        <div class="backup-heading"><h2 id="loggers-title">로거 목록</h2><button type="button" id="logger-refresh" class="secondary">로거 목록 새로고침</button></div>
+        <p class="range-text">허브가 로거 상태를 보내면 목록에 자동 등록됩니다. 마지막 수신 시각은 한국시간입니다.</p>
+        <form id="logger-query" class="query-form">
+            <label>로거 검색<input name="q" type="search" maxlength="100" placeholder="허브 ID · 로거 ID · 장치 ID"></label>
+            <label>표시 개수<select name="page_size"><option value="5">5개</option><option value="20">20개</option><option value="50" selected>50개</option><option value="100">100개</option></select></label>
+            <button type="submit">조회</button><button type="reset" class="secondary">초기화</button>
+        </form>
+        <p id="logger-message" class="query-message" role="status" aria-live="polite"></p>
+        <div class="table-scroll"><table class="data-table logger-table"><caption>등록 로거 · 한국시간</caption>
+            <thead><tr><th scope="col">로거 ID</th><th scope="col">허브 ID</th><th scope="col">허브 보고 송장</th><th scope="col">배터리 (mV)</th><th scope="col">마지막 수신</th><th scope="col">보기</th></tr></thead>
+            <tbody id="logger-table-body"><tr><td colspan="6">로거 목록을 불러오는 중입니다.</td></tr></tbody>
+        </table></div>
+        <div class="pagination"><span id="logger-page-info"></span><div><button type="button" id="logger-prev" class="secondary" disabled>이전</button><button type="button" id="logger-next" class="secondary" disabled>다음</button></div></div>
+        <section id="logger-detail" class="logger-detail" hidden aria-labelledby="logger-detail-title">
+            <h3 id="logger-detail-title" tabindex="-1">로거 상태 상세</h3>
+            <p class="range-text">선택 당시의 허브 보고입니다. 마지막 수신 후의 연결 상태는 알 수 없습니다.</p>
+            <dl id="logger-detail-fields"></dl>
+            <details><summary>수신 JSON 원본 보기</summary><pre id="logger-raw-json"></pre></details>
+        </section>
+    </section>
+    <section class="status-box" id="ingest-status" aria-labelledby="ingest-title">
+        <div class="backup-heading"><h2 id="ingest-title">허브 원본 수신 기록</h2><button type="button" id="ingest-refresh" class="secondary">수신 기록 새로고침</button></div>
+        <div class="card-container ingest-cards">
+            <div class="card"><h3>저장된 원본 기록</h3><p id="ingest-records">—</p></div>
+            <div class="card"><h3>중복 저장 방지</h3><p id="ingest-duplicates">—</p></div>
+            <div class="card"><h3>배치 재수신</h3><p id="ingest-retries">—</p></div>
+            <div class="card"><h3>배송 연결 기록 중복 제외</h3><p id="ingest-projected">—</p></div>
+            <div class="card"><h3>송장 미매칭 원본</h3><p id="ingest-unmatched">—</p></div>
+            <div class="card"><h3>시각 미확정 원본</h3><p id="ingest-untimed">—</p></div>
+        </div>
+        <p id="ingest-message" class="query-message" role="status" aria-live="polite">허브 수신 기록 확인 중</p>
+        <p id="ingest-duplicate-notice" class="ingest-duplicate-notice" role="status" aria-live="polite">중복 처리 결과 확인 중</p>
+        <h3>송장·로거별 수신 기록</h3>
+        <p class="range-text">같은 송장과 로거의 배치를 한 줄로 묶습니다. 원본 배치와 순번은 아래에서 펼쳐 확인할 수 있습니다.</p>
+        <p id="ingest-groups-message" class="query-message" role="status" aria-live="polite"></p>
+        <div class="table-scroll"><table class="data-table">
+            <caption>수신 기록 묶음</caption>
+            <thead><tr><th scope="col">송장 번호</th><th scope="col">제품명</th><th scope="col">허브 / 로거 ID</th>
+                <th scope="col">순번 범위</th><th scope="col">저장 원본</th><th scope="col">원본 배치</th>
+                <th scope="col">재수신</th><th scope="col">마지막 수신 (KST)</th><th scope="col">상태</th></tr></thead>
+            <tbody id="ingest-groups-table-body"><tr><td colspan="9">수신 기록을 확인하는 중입니다.</td></tr></tbody>
+        </table></div>
+        <div class="pagination"><span id="ingest-groups-page-info"></span><div>
+            <button id="ingest-groups-prev" type="button" class="secondary" disabled>이전</button>
+            <button id="ingest-groups-next" type="button" class="secondary" disabled>다음</button>
+        </div></div>
+        <details class="shipment-facts">
+        <summary id="ingest-batches-title">원본 배치와 중복 처리 보기</summary>
+        <p class="range-text">같은 허브·배치 ID로 다시 받은 원본은 추가 저장하지 않습니다. 아래 표는 배치별 누적 결과이며, 재수신 횟수에는 최초 수신을 제외합니다.</p>
+        <div class="table-scroll"><table class="data-table ingest-batch-table"><caption>배치별 누적 수신과 중복 저장 방지 결과</caption><thead><tr><th>마지막 수신 KST</th><th>허브 / 로거 ID</th><th>배치 ID / 순번</th><th>저장 원본</th><th>총 수신</th><th>재수신</th><th>중복 저장 방지</th><th>처리 상태</th></tr></thead>
+        <tbody id="ingest-batch-body"><tr><td colspan="8">배치를 확인하는 중입니다.</td></tr></tbody></table></div>
+        <div class="pagination"><span id="ingest-batch-page-info"></span><div><button type="button" id="ingest-batch-prev" class="secondary" disabled>이전 배치</button><button type="button" id="ingest-batch-next" class="secondary" disabled>다음 배치</button></div></div>
+        <h3>중복을 제외한 원본 측정 기록</h3>
+        <p class="range-text">원본은 DB에 보관하고, 송장과 측정 시각이 확인된 기록만 기존 배송 조회·그래프에 반영합니다. flags는 해석하지 않은 원본 값입니다. 미매칭과 시각 미확정 건수는 겹칠 수 있습니다. 15초마다 갱신합니다.</p>
+        <div class="table-scroll"><table class="data-table"><caption>신규 수신 원본 측정 기록</caption><thead><tr><th>수신 시각 KST</th><th>허브와 장치</th><th>배치와 순번</th><th>송장</th><th>측정 시각</th><th>온도</th><th>flags 원본</th><th>반영 상태</th></tr></thead>
+        <tbody id="ingest-body"><tr><td colspan="8">기록을 확인하는 중입니다.</td></tr></tbody></table></div>
+        <div class="pagination"><span id="ingest-page-info"></span><div><button type="button" id="ingest-prev" class="secondary" disabled>이전</button><button type="button" id="ingest-next" class="secondary" disabled>다음</button></div></div>
+        </details>
+    </section>
+    <section id="overview" aria-labelledby="overview-title">
+    <h2 id="overview-title">배송별 온도 현황</h2>
+    <form id="overview-query" class="query-form">
+        <label>조회할 배송 ID<input id="overview-shipment" value="" list="overview-shipments" maxlength="50" required></label>
+        <datalist id="overview-shipments"></datalist>
+        <button type="submit">배송 조회</button>
+    </form>
+    <p id="overview-selection" class="range-text">송장 목록에서 상세를 선택하거나 배송 ID를 입력하세요.</p>
+    <div id="overview-readings" hidden>
+        <p id="latest-reading-info" class="range-text"></p>
+    <p class="range-text">
+        선택한 배송에 연결된 전체 측정 기록을 조회합니다. 아래 목록의 기간 필터는 목록에만 적용됩니다.
+        장치 배정 기간과 이탈 시간 산정 기준은 협의 중이며, 현재 수치는 기존 계산 방식의 참고값입니다. 허용 온도가 미등록이면 이탈 여부는 판단하지 않습니다.
+    </p>
+    <p id="dashboard-message" class="query-message" role="status" aria-live="polite"></p>
+    <div class="card-container">
+
+        <div class="card">
+
+            <h3>최근 수신 온도</h3>
+
+            <p
+                class="temperature"
+                id="current-temp"
+            >
+                - ℃
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>최고 온도</h3>
+
+            <p
+                class="temperature"
+                id="max-temp"
+            >
+                - ℃
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>최저 온도</h3>
+
+            <p
+                class="temperature"
+                id="min-temp"
+            >
+                - ℃
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>평균 온도</h3>
+
+            <p
+                class="temperature"
+                id="avg-temp"
+            >
+                - ℃
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>온도 이탈 횟수</h3>
+
+            <p
+                class="temperature"
+                id="excursion-count"
+            >
+                -
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>누적 이탈시간</h3>
+
+            <p
+                class="temperature"
+                id="excursion-time"
+            >
+                -
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>현재 상태</h3>
+
+            <p
+                class="temperature"
+                id="temperature-state"
+            >
+                -
+            </p>
+
+        </div>
+
+
+        <div class="card">
+
+            <h3>현재 이탈 지속시간</h3>
+
+            <p
+                class="temperature"
+                id="current-excursion-time"
+            >
+                -
+            </p>
+
+        </div>
+
+    </div>
+
+
+    <!-- ====================================== -->
+    <!-- 온도 그래프 -->
+    <!-- ====================================== -->
+
+    <div class="chart-box">
+
+        <h2>온도 변화 그래프</h2>
+
+        <canvas id="tempChart"></canvas>
+
+        <p class="range-text">
+
+            허용 온도 범위 :
+            <span id="chart-allowed-temp">
+                -
+            </span>
+
+        </p>
+
+    </div>
+
+
+    <!-- ====================================== -->
+    <!-- 장치 정보 -->
+    <!-- ====================================== -->
+
+    </div>
+    </section>
+
+    <section class="status-box" id="devices" aria-labelledby="devices-title">
+        <h2 id="devices-title">장치 정보</h2>
+        <form id="device-query" class="query-form">
+            <label>장치 검색<input name="q" type="search" maxlength="100" placeholder="장치 ID 또는 시리얼 번호"></label>
+            <label>표시 개수<select name="page_size"><option value="5">5개</option><option value="20">20개</option><option value="50" selected>50개</option><option value="100">100개</option></select></label>
+            <button type="submit">조회</button><button type="reset" class="secondary">초기화</button>
+        </form>
+        <p id="device-message" class="query-message" role="status" aria-live="polite"></p>
+        <div class="table-scroll">
+            <table class="data-table">
+                <caption>등록 장치</caption>
+                <thead><tr>
+                    <th scope="col">장치 ID</th>
+                    <th scope="col">시리얼 번호</th>
+                    <th scope="col">펌웨어</th>
+                    <th scope="col">배터리 (%)</th>
+                    <th scope="col">마지막 수신 시각</th>
+                    <th scope="col">연결 상태</th>
+                    <th scope="col">보기</th>
+                </tr></thead>
+                <tbody id="device-table-body">
+                    <tr><td colspan="7">장치 목록을 불러오는 중입니다.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="pagination"><span id="device-page-info"></span><div><button id="device-prev" type="button" class="secondary" disabled>이전</button><button id="device-next" type="button" class="secondary" disabled>다음</button></div></div>
+        <div id="device-detail-panel" hidden>
+        <h3 id="device-detail-title">장치 상세</h3>
+
+        <p>
+            장치 ID :
+            <span id="device-id">-</span>
+        </p>
+
+        <p>
+            시리얼 번호 :
+            <span id="serial-number">-</span>
+        </p>
+
+        <p>
+            펌웨어 :
+            <span id="firmware-version">-</span>
+        </p>
+
+        <p>
+            배터리 :
+            <span id="battery">-</span> %
+        </p>
+
+        <p>
+            연결 상태 :
+            <span id="device-status">
+                -
+            </span>
+        </p>
+
+        <p>
+            마지막 데이터 수신 :
+            <span id="last-seen">
+                -
+            </span>
+        </p>
+
+    </div>
+    </section>
+
+    <!-- 출하 정보 -->
+    <!-- ====================================== -->
+
+    <section class="status-box" id="shipments" aria-labelledby="shipments-title">
+        <h2 id="shipments-title">배송 관리</h2>
+        <details class="shipment-create-panel" id="shipment-create-panel">
+            <summary>새 송장 만들기</summary>
+            <p class="range-text">숫자 12자리 송장 번호가 자동으로 발급됩니다.</p>
+            <form id="shipment-create-form">
+                <fieldset id="shipment-create-fields" class="shipment-create-fields">
+                    <legend>배송 기본 정보</legend>
+                    <label class="shipment-wide">제품명<input name="product_name" required maxlength="100" autocomplete="off" placeholder="배송할 제품명을 입력하세요"></label>
+                    <label>출발지<input name="origin" required maxlength="100" autocomplete="off" placeholder="출발 장소"></label>
+                    <label>도착지<input name="destination" required maxlength="100" autocomplete="off" placeholder="도착 장소"></label>
+                    <label>최저 허용 온도 (℃)<input name="min_temp" type="number" min="-55" max="125" step="0.01" required value="2"></label>
+                    <label>최고 허용 온도 (℃)<input name="max_temp" type="number" min="-55" max="125" step="0.01" required value="8"></label>
+                    <label>측정 주기 (초)<input name="interval_s" type="number" min="1" max="65535" step="1" required value="600"><small>600초 = 10분. 짧은 주기는 입고 시 수집할 기록 수가 늘어납니다.</small></label>
+                </fieldset>
+                <div class="shipment-create-actions"><button type="submit" id="shipment-create-submit">송장 생성</button><button type="button" id="shipment-create-next" class="secondary" hidden>다음 송장 만들기</button></div>
+            </form>
+            <p id="shipment-create-message" class="query-message" role="status" aria-live="polite"></p>
+            <div id="shipment-create-result" class="shipment-create-result" hidden>
+                <label>발급된 송장 번호<input id="shipment-created-number" readonly aria-label="발급된 송장 번호"></label>
+                <p id="shipment-created-state"></p>
+                <button type="button" id="shipment-created-open" class="secondary">저장한 송장 보기</button>
+            </div>
+        </details>
+
+        <form id="shipment-query" class="query-form">
+            <label>배송 검색<input name="q" type="search" maxlength="100" placeholder="배송 ID, 운송장 번호 또는 제품명"></label>
+            <label>운송 상태<input name="status" maxlength="100" placeholder="예: IN_TRANSIT"></label>
+            <label>표시 개수<select name="page_size"><option value="5">5개</option><option value="20">20개</option><option value="50" selected>50개</option><option value="100">100개</option></select></label>
+            <button type="submit">조회</button><button type="reset" class="secondary">초기화</button>
+        </form>
+        <p id="shipment-message" class="query-message" role="status" aria-live="polite"></p>
+        <div class="table-scroll">
+            <table class="data-table">
+                <caption>송장별 배송 목록</caption>
+                <thead><tr>
+
+                    <th scope="col">운송장 번호</th>
+                    <th scope="col">제품명</th>
+                    <th scope="col">출발지</th>
+                    <th scope="col">도착지</th>
+                    <th scope="col">운송 상태</th>
+                    <th scope="col">보기</th>
+                </tr></thead>
+                <tbody id="shipment-table-body">
+                    <tr><td colspan="6">배송 목록을 불러오는 중입니다.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="pagination"><span id="shipment-page-info"></span><div><button id="shipment-prev" type="button" class="secondary" disabled>이전</button><button id="shipment-next" type="button" class="secondary" disabled>다음</button></div></div>
+        <div id="shipment-detail-panel" hidden>
+        <h3 id="shipment-detail-title">배송 상세</h3>
+        <section class="assignment-panel" id="shipment-assignment" aria-labelledby="assignment-title">
+            <div class="backup-heading"><h4 id="assignment-title">로거 지정 · 허브 전송</h4><button type="button" id="assignment-refresh" class="secondary">배정·응답 새로고침</button></div>
+            <a href="#overview">선택한 배송의 온도 그래프 보기</a>
+            <p id="assignment-invoice" class="range-text">선택한 송장을 확인하고 있습니다.</p>
+            <p id="assignment-config" class="range-text"></p>
+            <p id="assignment-applied-config" class="range-text"></p>
+            <p id="assignment-state" class="assignment-state" role="status" aria-live="polite">배정 상태 확인 중</p>
+            <form id="assignment-logger-query" class="query-form">
+                <label>등록 로거 검색<input name="q" maxlength="100" type="search" placeholder="허브 ID · 로거 ID · 장치 ID"></label>
+                <button type="submit" class="secondary">로거 검색</button>
+            </form>
+            <form id="assignment-send-form">
+                <label class="assignment-select-label">이 송장에 지정할 로거<select id="assignment-node" aria-describedby="assignment-node-note" required disabled><option value="">로거 목록을 확인하고 있습니다.</option></select></label>
+                <p id="assignment-node-note" class="range-text" role="status"></p>
+                <div class="pagination"><span id="assignment-page-info"></span><div><button type="button" id="assignment-prev" class="secondary" disabled>이전</button><button type="button" id="assignment-next" class="secondary" disabled>다음</button></div></div>
+                <button type="submit" id="assignment-send-button" disabled>로거 지정 · 허브로 전송</button>
+            </form>
+            <section id="assignment-release-panel" hidden aria-labelledby="assignment-release-title">
+                <h4 id="assignment-release-title">로거 배정 해제</h4>
+                <p id="assignment-release-help" class="range-text">허브에서 송장을 종료하고 미전송 0건 상태를 보고한 뒤 3분 안에 확인해 주세요. 배송과 측정 기록은 보존됩니다.</p>
+                <form id="assignment-release-form" class="query-form" aria-describedby="assignment-release-help">
+                    <label id="assignment-release-zero-line">
+                        <span><input name="zero_records" type="checkbox"> 기록 0건 배송의 배정 해제</span>
+                        <small>허브가 송장을 종료했고 출하 후 기록이 생성되지 않았음을 확인한 경우에 선택하세요.</small>
+                    </label>
+                    <label>송장 마지막 측정 순번 (선택)
+                        <input name="final_seq" type="number" min="0" max="4294967295" step="1" inputmode="numeric" aria-describedby="assignment-release-sequence-help">
+                    </label>
+                    <label>종료 순번 확인 근거
+                        <select name="evidence">
+                            <option value="">확인 근거 선택</option>
+                            <option value="hub_close_report">허브의 송장 종료 기록</option>
+                            <option value="verified_rds_backup">당시 검증된 RDS 백업</option>
+                        </select>
+                    </label>
+                    <button type="button" id="assignment-release-check" class="secondary">해제 조건 확인</button>
+                    <p id="assignment-release-sequence-help" class="range-text">종료 뒤 로거 순번이 더 늘었다면 종료 직후의 next_seq에서 1을 뺀 값을 입력하세요. 예를 들어 종료 당시 next_seq가 6990이면 6989입니다.</p>
+                    <label id="assignment-release-confirm-line" hidden>해제할 운송장 번호
+                        <input name="confirmation" maxlength="100" autocomplete="off" disabled required>
+                    </label>
+                    <button type="submit" id="assignment-release-submit" hidden disabled>로거 배정 해제</button>
+                </form>
+                <p id="assignment-release-message" class="query-message" role="status" aria-live="polite"></p>
+            </section>
+            <p id="assignment-message" class="query-message" role="status" aria-live="polite"></p>
+
+            <p class="range-text">허브 응답을 기다리는 동안 서버가 약 120초마다 같은 명령을 다시 보냅니다.</p>
+            <details><summary>허브 전송 상세</summary><dl id="assignment-summary" class="assignment-summary"></dl><div class="table-scroll"><table class="data-table assignment-history"><caption>이 송장의 최근 전송 요청 20건</caption><thead><tr><th scope="col">요청 시각 (KST)</th><th scope="col">허브 / 로거</th><th scope="col">결과</th><th scope="col">전송 시도</th></tr></thead><tbody id="assignment-history"><tr><td colspan="4">전송 기록이 없습니다.</td></tr></tbody></table></div></details>
+        </section>
+
+        <section class="assignment-panel" id="shipment-arrival" aria-labelledby="arrival-title">
+            <div class="backup-heading"><h4 id="arrival-title">입고 확인 · 기록 수집 현황</h4><button type="button" id="arrival-refresh" class="secondary">입고·수집 새로고침</button></div>
+            <p id="arrival-state" role="status" aria-live="polite">입고 상태 확인 중</p>
+            <p id="arrival-collection" class="range-text"></p>
+            <details><summary>허브 보고 원본</summary><p id="arrival-hub" class="range-text"></p></details>
+            <p class="range-text">실제 입고 시각과 확인자를 저장하면 배송완료로 표시됩니다. 온도 기록은 이후에도 수신할 수 있습니다.</p>
+            <form id="arrival-form" class="query-form">
+                <fieldset id="arrival-fields" disabled>
+                    <label>실제 입고 시각 (한국시간)<input name="arrived_at" type="datetime-local" step="1" required></label>
+                    <label>확인자 이름<input name="confirmed_by" maxlength="100" required></label>
+                    <label>메모 (선택)<input name="note" maxlength="500"></label>
+                    <label><input type="checkbox" name="physical_confirmed" required>실제 입고 사실과 입력 시각을 확인했습니다.</label>
+                </fieldset>
+                <button type="submit" id="arrival-submit" disabled>입고 확인 저장</button>
+            </form>
+            <p id="arrival-message" class="query-message" role="status" aria-live="polite"></p>
+        </section>
+
+        <form id="shipment-certificate" method="get" target="_blank" rel="noopener" action="http://127.0.0.1:8000/dashboard/certificate"><input type="hidden" name="shipment_id" value=""><button type="submit">출하증명서 미리보기 · 발행</button></form>
+        <p class="range-text">출하 정보를 입력한 뒤 미리보기를 확인하고 ‘발행하여 저장’을 누르세요. 저장본에서 수령 확인을 추가할 수 있습니다. 출하 원본과 수령 확인본은 각각 당시 내용으로 보관합니다.</p>
+        <h4>출하증명서 발행 이력</h4>
+        <button type="button" id="certificate-refresh" class="secondary">발행 이력 새로고침</button>
+        <p id="certificate-history-message" class="query-message" role="status" aria-live="polite"></p>
+        <div class="table-scroll"><table class="data-table"><caption>선택한 배송의 저장된 발행본</caption><thead><tr><th scope="col">문서 번호</th><th scope="col">내용 기준 시각</th><th scope="col">발행 시각</th><th scope="col">다시 보기</th></tr></thead><tbody id="certificate-history-body"><tr><td colspan="4">발행 이력을 확인하는 중입니다.</td></tr></tbody></table></div>
+        <div class="pagination"><button type="button" id="certificate-prev" class="secondary" disabled>이전</button><button type="button" id="certificate-next" class="secondary" disabled>다음</button></div>
+
+        <details class="shipment-facts"><summary>배송 기본 정보</summary>
+        <p>
+            배송 ID :
+            <span id="shipment-id">-</span>
+        </p>
+
+        <p>
+            운송장 번호 :
+            <span id="tracking-number">-</span>
+        </p>
+
+        <p>
+            제품명 :
+            <span id="product-name">-</span>
+        </p>
+
+        <p>
+            허용 온도 :
+            <span id="allowed-temp">-</span>
+        </p>
+
+        <p>
+            출발지 :
+            <span id="origin">-</span>
+        </p>
+
+        <p>
+            도착지 :
+            <span id="destination">-</span>
+        </p>
+
+        <p>
+            출발 시간 :
+            <span id="started-at">-</span>
+        </p>
+
+        <p>입고 시각 (한국시간) : <span id="ended-at">-</span></p>
+
+        <p>
+            운송 상태 :
+            <span id="shipment-status">-</span>
+        </p>
+
+        </details>
+    </div>
+    </section>
+
+    <section class="status-box" id="sensor-records" aria-labelledby="sensor-title">
+        <h2 id="sensor-title">측정 기록</h2>
+        <p class="range-text">같은 송장과 장치의 측정값을 한 줄로 봅니다. 시작일과 종료일을 모두 포함하며, 측정값 보기에서 개별 온도와 순번을 확인할 수 있습니다.</p>
+        <form id="sensor-query" class="query-form">
+            <label>장치 ID<input name="device_id" maxlength="100" placeholder="예: CC300-001"></label>
+            <label>송장 번호 또는 배송 ID<input name="shipment_id" maxlength="100" placeholder="12자리 송장 번호"></label>
+            <label>시작일<input name="start_date" type="date" max="9999-12-30"></label>
+            <label>종료일<input name="end_date" type="date" max="9999-12-30"></label>
+            <label>표시 개수<select name="page_size"><option value="5">5개</option><option value="20">20개</option><option value="50" selected>50개</option><option value="100">100개</option></select></label>
+            <button type="submit">조회</button><button type="reset" class="secondary">초기화</button>
+        </form>
+        <p id="sensor-message" class="query-message" role="status" aria-live="polite"></p>
+        <div class="table-scroll">
+            <table class="data-table">
+                <caption>송장·장치별 측정 기록</caption>
+                <thead><tr>
+                    <th scope="col">송장 번호</th><th scope="col">제품명</th><th scope="col">장치 ID</th>
+                    <th scope="col">측정 기간</th><th scope="col">순번 범위</th><th scope="col">측정값 수</th>
+                    <th scope="col">최저~최고 온도</th><th scope="col">상세</th>
+                </tr></thead>
+                <tbody id="sensor-table-body">
+                    <tr><td colspan="8">측정 기록을 불러오는 중입니다.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="pagination"><span id="sensor-page-info"></span><div><button id="sensor-prev" type="button" class="secondary" disabled>이전</button><button id="sensor-next" type="button" class="secondary" disabled>다음</button></div></div>
+        <section id="sensor-points-panel" class="assignment-panel" aria-labelledby="sensor-points-title" hidden>
+            <div class="backup-heading">
+                <h3 id="sensor-points-title" tabindex="-1">개별 측정값</h3>
+                <button id="sensor-points-close" type="button" class="secondary">상세 닫기</button>
+            </div>
+            <p id="sensor-points-message" class="query-message" role="status" aria-live="polite"></p>
+            <div class="table-scroll"><table class="data-table">
+                <caption>선택한 기록의 온도 측정값</caption>
+                <thead><tr><th scope="col">순번</th><th scope="col">기록 ID</th><th scope="col">측정 시각</th>
+                    <th scope="col">수신 시각</th><th scope="col">온도 (℃)</th><th scope="col">저장된 상태</th></tr></thead>
+                <tbody id="sensor-points-table-body"></tbody>
+            </table></div>
+            <div class="pagination"><span id="sensor-points-page-info"></span><div>
+                <button id="sensor-points-prev" type="button" class="secondary" disabled>이전</button>
+                <button id="sensor-points-next" type="button" class="secondary" disabled>다음</button>
+            </div></div>
+        </section>
+    </section>
+    <section class="status-box" id="backup-status" aria-labelledby="backup-title">
+        <div class="backup-heading"><h2 id="backup-title">DB 백업·복원 확인</h2><button id="backup-refresh" type="button" class="secondary">상태 새로고침</button></div>
+        <p class="range-text">서버 담당자 PC에서 RDS를 10분마다 백업하고 시험 DB에 복원한 결과입니다. 작업 후 AWS로 상태를 전달합니다. PC가 꺼져 있거나 결과 전달이 끊기면 갱신 지연을 표시합니다. 백업 파일은 담당자 PC에 보관합니다.</p>
+        <p id="backup-message" class="query-message" role="status" aria-live="polite">기록을 확인하는 중입니다.</p>
+        <div class="backup-grid">
+            <article class="backup-card">
+                <h3>최근 생성한 백업</h3>
+                <p id="backup-state" class="backup-state">확인 중</p>
+                <dl><dt>백업 ID</dt><dd id="backup-run-id">—</dd>
+                    <dt>백업 시작</dt><dd id="backup-created">—</dd>
+                    <dt>백업 완료</dt><dd id="backup-completed">—</dd>
+                    <dt>파일 크기</dt><dd id="backup-size">—</dd>
+                    <dt>파일 보관 상태</dt><dd id="backup-file">—</dd>
+                    <dt>이 백업의 복원 검증</dt><dd id="backup-own-verification">—</dd></dl>
+            </article>
+            <article class="backup-card">
+                <h3>마지막 복원 확인</h3>
+                <p id="restore-state" class="backup-state">확인 중</p>
+                <dl><dt>검증한 백업 ID</dt><dd id="restore-run-id">—</dd>
+                    <dt>검증 시작</dt><dd id="restore-started">—</dd>
+                    <dt>검증 완료</dt><dd id="restore-completed">—</dd>
+                    <dt>테스트 DB 정리</dt><dd id="restore-cleanup">—</dd>
+                    <dt>마지막 결과 기록</dt><dd id="restore-updated">—</dd></dl>
+            </article>
+        </div>
+        <p id="backup-notice" class="range-text"></p>
+        <div class="backup-grid">
+            <div class="table-scroll"><table class="data-table backup-table"><caption>마지막 복원 확인 대상의 백업 시점 기록 수</caption><thead><tr><th scope="col">테이블</th><th scope="col">기록 수</th></tr></thead>
+                <tbody id="backup-counts"><tr><td colspan="2">기록을 확인하는 중입니다.</td></tr></tbody></table></div>
+        </div>
+        <p class="range-text">검증 범위는 public 테이블의 구조와 데이터입니다. DB 역할·권한·서버 설정 복원은 포함하지 않습니다. 다른 장비로의 보관 여부는 별도로 확인해야 합니다.</p>
+    </section>
+
+</main>
+
+<script src="dashboard.js?v=20261201-zero-record-release"></script>
+
+</body>
+
+</html>

@@ -1,0 +1,14 @@
+dashboard.example.org {
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy same-origin
+        Cache-Control no-store
+    }
+    basic_auth {
+        operator REPLACE_WITH_CADDY_BCRYPT_HASH
+    }
+    @root path /
+    redir @root /dashboard/ 302
+    reverse_proxy dashboard:8000
+}

@@ -1,0 +1,31 @@
+허브 연동 규약과 코드 연결
+
+{hub}에는 허브 ID, {node}에는 숫자로 된 로거 ID를 그대로 넣습니다.
+수업 예제의 송장 번호는 앞자리 0까지 포함한 문자열입니다. JSON 파일은 읽기용입니다.
+
+1. 허브 → 서버　hub/{hub}/node/{node}/status
+   QoS 0, retain 사용. schema, hub_id, node_id, fw_ver, hw_rev, generation, next_seq,
+   unsent, batt_mv, flags, rtc_epoch, seen_at을 보냅니다. 열린 송장이 있으면 matching에
+   invoice_no와 state를 포함합니다. 등록 처리 코드는 server/ingest/node_status.py에 있습니다.
+2. 서버 → 허브　srv/{hub}/cmd
+   QoS 1. assignment-example.json 참고. cmd_id는 명령 한 건의 ID이므로 재시도 시 그대로 둡니다.
+   송장 번호와 주기·상하한은 배정 명령에 실립니다. hub_commands.py의 dispatch_one을 참고하세요.
+3. 허브 → 서버　hub/{hub}/cmd_result
+   QoS 1. result-example.json 참고. state는 applied 또는 failed이고 실패 이유는 reason입니다.
+   배정 적용 뒤 실제로 출하를 시작할 때 hub/{hub}/shipment/{node}에 QoS 1로
+   schema, hub_id, invoice_no, node_id, start_seq, start_epoch, interval_s, started_at을 보냅니다.
+   온도 상·하한을 보고하면 서버가 요청한 값과 대조합니다. handle_result와 handle_start 참조.
+4. 허브 → 서버　hub/{hub}/telemetry/{node}
+   QoS 1, retain 없이 발행. examples/demo.py의 make_batch가 JSON 본문과 records_b64의 예입니다.
+   한 기록의 순번 4바이트·온도×100 정수 2바이트·flags 1바이트·배터리 1바이트는
+   리틀엔디언입니다. 배터리 255는 미상입니다. flags 바이트는 원형을 보존합니다.
+   시각이 확실할 때만 t0_epoch + (seq − seq_from) × interval_s 로 측정 시각을 복원합니다.
+   time_synced=false이면 t0_epoch와 interval_s는 null을 허용합니다.
+5. 서버 → 허브　srv/{hub}/ack
+   QoS 1. DB 커밋 후 batch_id, seq_to, stored_at를 응답합니다. 동일한 유효 배치를
+   재수신해도 ACK를 다시 요청합니다. 배치 ID가 같은데 측정 내용이 바뀌면 실패합니다.
+   형식이나 저장에 실패하면 응용 ACK를 보류합니다.
+
+입고는 동일 송장·로거의 returning 보고, 배송완료는 담당자 확인을 기준으로 합니다.
+허브 측 SQLite의 pending/acked 관리와 BLE 통신은 허브팀 소스 영역입니다.
+이 폴더는 서버와 맞춘 전송 형식과 예제를 담고 있습니다.

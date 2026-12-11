@@ -1,0 +1,9 @@
+Host coldchain-ec2
+    HostName ec2.example.org
+    User replace-with-linux-user
+    IdentityFile ~/.ssh/replace-with-your-identity
+    UserKnownHostsFile ~/.ssh/known_hosts
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    BatchMode yes
+    ConnectTimeout 10

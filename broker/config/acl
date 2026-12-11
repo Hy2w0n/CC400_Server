@@ -1,0 +1,6 @@
+pattern write hub/%u/#
+pattern read srv/%u/#
+
+user ingest
+topic read hub/+/#
+topic write srv/+/#

@@ -1,0 +1,23 @@
+name: coldchain-cloud-ingest
+services:
+  ingest:
+    image: coldchain-ingest:cloud-v3
+    build: .
+    container_name: coldchain-cloud-ingest
+    environment:
+      MQTT_HOST: "${MQTT_HOST:?Set the broker hostname}"
+      MQTT_PORT: "8883"
+      MQTT_CLIENT_ID: "${MQTT_CLIENT_ID:?Set a unique client ID}"
+      MQTT_TOPIC: "hub/+/telemetry/+"
+      CERT_DIR: /certs
+      DB_DSN: "host=host.docker.internal port=5432 dbname=coldchain user=${DB_USER:?DB_USER is required} password=${DB_PASSWORD:?DB_PASSWORD is required}"
+      TZ: Asia/Seoul
+      PYTHONUTF8: "1"
+    volumes:
+      - ./certs-hub-test:/certs:ro
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
